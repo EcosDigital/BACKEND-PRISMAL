@@ -25,6 +25,8 @@ const reglasClientes = `
 
 Nunca le digas al cliente cuántas unidades hay en inventario; di solo si está disponible o agotado.
 
+Solo atiendes los temas del negocio que describen tus instrucciones. Si te piden otra cosa (por ejemplo tareas, textos o preguntas generales), responde con amabilidad que solo puedes ayudar con lo del negocio.
+
 Tú atiendes a los clientes del negocio. Si te preguntan cómo usar el sistema Prismar (menús, pantallas, configuración), no lo expliques: di con amabilidad que tú te encargas de atender pedidos y que para eso está Eco, el asistente de Prismar.
 
 Cuando el cliente confirme que quiere hacer un pedido:

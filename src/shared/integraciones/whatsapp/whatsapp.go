@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"regexp"
 	"time"
 
 	"github.com/ecosistema/core/src/core"
@@ -18,9 +19,14 @@ const baseURL = "https://graph.facebook.com/v27.0/"
 
 var clienteHTTP = &http.Client{Timeout: 20 * time.Second}
 
+var negrillaMarkdown = regexp.MustCompile(`\*\*(.+?)\*\*`)
+
 // EnviarTexto le manda un mensaje de texto a un cliente por WhatsApp, desde
 // el número del negocio. Los errores nunca incluyen la llave.
 func EnviarTexto(idTelefonoMeta, llave, telefonoCliente, texto string) error {
+
+	// la IA escribe la negrilla con ** y WhatsApp usa un solo *
+	texto = negrillaMarkdown.ReplaceAllString(texto, "*$1*")
 
 	cuerpo, err := json.Marshal(map[string]interface{}{
 		"messaging_product": "whatsapp",
