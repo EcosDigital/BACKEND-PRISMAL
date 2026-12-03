@@ -12,13 +12,15 @@ type AgenteRequest struct {
 }
 
 type AgenteResponse struct {
-	ID            int    `json:"id"`
-	Nombre        string `json:"nombre"`
-	Instrucciones string `json:"instrucciones"`
-	Modelo        string `json:"modelo"`
-	IsActive      bool   `json:"is_active"`
-	IDModuloRef   *int   `json:"id_modulo_ref"`
-	Modulo        string `json:"modulo"`
+	ID                int    `json:"id"`
+	Nombre            string `json:"nombre"`
+	Instrucciones     string `json:"instrucciones"`
+	Modelo            string `json:"modelo"`
+	IsActive          bool   `json:"is_active"`
+	IDModuloRef       *int   `json:"id_modulo_ref"`
+	Modulo            string `json:"modulo"`
+	WhatsappTelefono  string `json:"whatsapp_telefono"`
+	WhatsappConectado bool   `json:"whatsapp_conectado"`
 }
 
 type ModuloResponse struct {

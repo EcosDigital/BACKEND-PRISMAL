@@ -54,7 +54,9 @@ func ListAgentes(db *gorm.DB) ([]AgenteResponse, error) {
 			a.modelo,
 			a.is_active,
 			a.id_modulo_ref,
-			COALESCE(m.nombre, '') as modulo`).
+			COALESCE(m.nombre, '') as modulo,
+				COALESCE(a.details->'whatsapp'->>'telefono', '') as whatsapp_telefono,
+				COALESCE((a.details->'whatsapp'->>'conectado')::boolean, false) as whatsapp_conectado`).
 		Joins("LEFT JOIN configuracion.ref_modulos_tenant m ON m.id = a.id_modulo_ref").
 		Order("a.id DESC").
 		Scan(&results).Error
@@ -85,7 +87,9 @@ func ListAgenteByID(db *gorm.DB, id int64) ([]AgenteResponse, error) {
 			a.modelo,
 			a.is_active,
 			a.id_modulo_ref,
-			COALESCE(m.nombre, '') as modulo`).
+			COALESCE(m.nombre, '') as modulo,
+				COALESCE(a.details->'whatsapp'->>'telefono', '') as whatsapp_telefono,
+				COALESCE((a.details->'whatsapp'->>'conectado')::boolean, false) as whatsapp_conectado`).
 		Joins("LEFT JOIN configuracion.ref_modulos_tenant m ON m.id = a.id_modulo_ref").
 		Where("a.id = ?", id).
 		Scan(&results).Error
