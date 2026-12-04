@@ -134,6 +134,35 @@ func ObtenerTelefono(idTelefonoMeta, llave string) (string, error) {
 	return datos.Telefono, err
 }
 
+// ObtenerNumeroDeCuenta busca el número de la cuenta de WhatsApp cuando Meta no lo envía.
+func ObtenerNumeroDeCuenta(idCuentaMeta, llave string) (string, error) {
+	var datos struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := llamarMeta(http.MethodGet, idCuentaMeta+"/phone_numbers?fields=id", llave, nil, &datos); err != nil {
+		return "", err
+	}
+	if len(datos.Data) == 0 {
+		return "", errors.New("la cuenta de WhatsApp no tiene números")
+	}
+	return datos.Data[0].ID, nil
+}
+
+// SincronizarApp copia contactos e historial de la app del celular; Meta exige hacerlo en 24 horas.
+func SincronizarApp(idTelefonoMeta, llave string) error {
+	for _, tipo := range []string{"smb_app_state_sync", "history"} {
+		if err := llamarMeta(http.MethodPost, idTelefonoMeta+"/smb_app_data", llave, map[string]interface{}{
+			"messaging_product": "whatsapp",
+			"sync_type":         tipo,
+		}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SuscribirCuenta le pide a Meta que le avise a Prismar lo que pase en esa cuenta.
 func SuscribirCuenta(idCuentaMeta, llave string) error {
 	return llamarMeta(http.MethodPost, idCuentaMeta+"/subscribed_apps", llave, nil, nil)

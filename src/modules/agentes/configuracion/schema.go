@@ -52,7 +52,7 @@ type AgenteWhatsApp struct {
 // ConectarWhatsAppRequest es lo que entrega la ventana de Meta al terminar.
 type ConectarWhatsAppRequest struct {
 	Codigo         string `json:"codigo"           validate:"required"`
-	IDTelefonoMeta string `json:"id_telefono_meta" validate:"required"`
+	IDTelefonoMeta string `json:"id_telefono_meta" validate:"omitempty"`
 	IDCuentaMeta   string `json:"id_cuenta_meta"   validate:"required"`
 	Coexistencia   bool   `json:"coexistencia"`
 	UserID         int64  `json:"user_id"          validate:"omitempty"`

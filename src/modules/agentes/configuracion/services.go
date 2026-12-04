@@ -6,6 +6,7 @@ import (
 
 	"github.com/ecosistema/core/src/core"
 	"github.com/ecosistema/core/src/shared/integraciones/whatsapp"
+	"github.com/ecosistema/core/src/shared/logging"
 	"gorm.io/gorm"
 )
 
@@ -32,17 +33,25 @@ func ConectarWhatsApp(db *gorm.DB, id int64, req *ConectarWhatsAppRequest) (stri
 		return "", errors.New("el agente debe pertenecer a una sede")
 	}
 
+	llave, err := whatsapp.ObtenerLlave(req.Codigo)
+	if err != nil {
+		return "", err
+	}
+
+	// al conectar un número que sigue en la app del celular, Meta no envía su identificador
+	if req.IDTelefonoMeta == "" {
+		req.IDTelefonoMeta, err = whatsapp.ObtenerNumeroDeCuenta(req.IDCuentaMeta, llave)
+		if err != nil {
+			return "", err
+		}
+	}
+
 	ocupado, err := ExistsTelefonoEnOtroAgente(db, req.IDTelefonoMeta, id)
 	if err != nil {
 		return "", err
 	}
 	if ocupado {
 		return "", errors.New("ese número ya está conectado a otro agente")
-	}
-
-	llave, err := whatsapp.ObtenerLlave(req.Codigo)
-	if err != nil {
-		return "", err
 	}
 
 	telefono, err := whatsapp.ObtenerTelefono(req.IDTelefonoMeta, llave)
@@ -57,6 +66,13 @@ func ConectarWhatsApp(db *gorm.DB, id int64, req *ConectarWhatsAppRequest) (stri
 	if !req.Coexistencia {
 		if err := whatsapp.RegistrarNumero(req.IDTelefonoMeta, llave); err != nil {
 			return "", err
+		}
+	}
+
+	// Meta exige sincronizar la app del celular en las 24 horas siguientes
+	if req.Coexistencia {
+		if err := whatsapp.SincronizarApp(req.IDTelefonoMeta, llave); err != nil {
+			logging.Error.Printf("no se pudo sincronizar la app de WhatsApp Business: %v", err)
 		}
 	}
 
