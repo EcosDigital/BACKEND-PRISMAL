@@ -101,7 +101,16 @@ func procesarAviso(db *gorm.DB, tenant string, aviso avisoMeta) {
 				if texto == "" {
 					continue
 				}
-				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: m.From, Texto: texto, Ubicacion: ubicacion}
+				// Meta oculta el número de algunas personas y envía un código de usuario
+				remitente := m.From
+				if remitente == "" {
+					remitente = m.FromUserID
+				}
+				if remitente == "" {
+					logging.Error.Printf("mensaje de WhatsApp sin número ni código de usuario (%s)", m.ID)
+					continue
+				}
+				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: remitente, Texto: texto, Ubicacion: ubicacion}
 				if err := ProcesarMensajeWhatsApp(db, tenant, msg); err != nil {
 					logging.Error.Printf("error atendiendo mensaje de WhatsApp: %v", err)
 				}
@@ -111,7 +120,11 @@ func procesarAviso(db *gorm.DB, tenant string, aviso avisoMeta) {
 				if m.Type != "text" {
 					continue
 				}
-				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: m.To, Texto: m.Text.Body}
+				destino := m.To
+				if destino == "" {
+					destino = m.ToUserID
+				}
+				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: destino, Texto: m.Text.Body}
 				if err := RegistrarMensajeDueno(db, msg); err != nil {
 					logging.Error.Printf("error guardando mensaje del dueño: %v", err)
 				}

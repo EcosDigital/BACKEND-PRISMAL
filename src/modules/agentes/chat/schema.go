@@ -29,6 +29,9 @@ type mensajeMeta struct {
 		Name      string  `json:"name"`
 		Address   string  `json:"address"`
 	} `json:"location"`
+	// código de usuario que Meta envía cuando oculta el número de la persona
+	FromUserID string `json:"from_user_id"`
+	ToUserID   string `json:"to_user_id"`
 }
 
 // avisoMeta es lo que Meta envía cuando pasa algo en un número.

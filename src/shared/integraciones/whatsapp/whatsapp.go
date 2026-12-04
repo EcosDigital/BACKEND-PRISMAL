@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/ecosistema/core/src/core"
@@ -28,12 +29,20 @@ func EnviarTexto(idTelefonoMeta, llave, telefonoCliente, texto string) error {
 	// la IA escribe la negrilla con ** y WhatsApp usa un solo *
 	texto = negrillaMarkdown.ReplaceAllString(texto, "*$1*")
 
-	cuerpo, err := json.Marshal(map[string]interface{}{
+	datos := map[string]interface{}{
 		"messaging_product": "whatsapp",
-		"to":                telefonoCliente,
+		"recipient_type":    "individual",
 		"type":              "text",
 		"text":              map[string]string{"body": texto},
-	})
+	}
+	// los códigos de usuario de Meta llevan un punto (CO.123...); los teléfonos son solo dígitos
+	if strings.Contains(telefonoCliente, ".") {
+		datos["recipient"] = telefonoCliente
+	} else {
+		datos["to"] = telefonoCliente
+	}
+
+	cuerpo, err := json.Marshal(datos)
 	if err != nil {
 		return err
 	}
@@ -52,10 +61,24 @@ func EnviarTexto(idTelefonoMeta, llave, telefonoCliente, texto string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("Meta rechazó el mensaje (código %d)", resp.StatusCode)
+		return fmt.Errorf("Meta rechazó el mensaje (código %d)%s", resp.StatusCode, motivoMeta(resp))
 	}
 
 	return nil
+}
+
+// motivoMeta lee la explicación que Meta da cuando rechaza un pedido (no incluye la llave)
+func motivoMeta(resp *http.Response) string {
+	var datos struct {
+		Error struct {
+			Message string `json:"message"`
+			Code    int    `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&datos); err != nil || datos.Error.Message == "" {
+		return ""
+	}
+	return fmt.Sprintf(" %d: %s", datos.Error.Code, datos.Error.Message)
 }
 
 // ObtenerLlave cambia el código temporal que entrega la ventana de Meta por
@@ -112,7 +135,7 @@ func llamarMeta(metodo, ruta, llave string, cuerpo map[string]interface{}, desti
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("Meta rechazó el pedido (código %d)", resp.StatusCode)
+		return fmt.Errorf("Meta rechazó el pedido (código %d)%s", resp.StatusCode, motivoMeta(resp))
 	}
 
 	if destino != nil {
