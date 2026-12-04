@@ -23,6 +23,12 @@ type mensajeMeta struct {
 	Text struct {
 		Body string `json:"body"`
 	} `json:"text"`
+	Location struct {
+		Latitude  float64 `json:"latitude"`
+		Longitude float64 `json:"longitude"`
+		Name      string  `json:"name"`
+		Address   string  `json:"address"`
+	} `json:"location"`
 }
 
 // avisoMeta es lo que Meta envía cuando pasa algo en un número.
@@ -46,4 +52,5 @@ type MensajeWhatsApp struct {
 	IDMensajeMeta  string
 	Telefono       string
 	Texto          string
+	Ubicacion      map[string]interface{}
 }

@@ -180,6 +180,10 @@ func ProcesarMensajeWhatsApp(db *gorm.DB, tenantSlug string, msg MensajeWhatsApp
 
 	chatID := detalleChatWhatsApp(agente.ID, msg.Telefono)
 	detalleCliente := detalleMensajeWhatsApp(chatID, "cliente", msg.IDMensajeMeta)
+	// la ubicación se guarda aparte para el futuro panel de emergencias
+	if msg.Ubicacion != nil {
+		detalleCliente["ubicacion"] = msg.Ubicacion
+	}
 
 	pausado, err := ExistsPausaDueno(db, agente.ID, msg.Telefono)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -66,6 +67,27 @@ func RecibirWhatsAppController(c *fiber.Ctx) error {
 	return c.SendStatus(http.StatusOK)
 }
 
+// textoDeMensaje convierte el mensaje de Meta en el texto que lee el agente.
+// Por ahora entiende texto y ubicación; lo demás se ignora.
+func textoDeMensaje(m mensajeMeta) (string, map[string]interface{}) {
+	switch m.Type {
+	case "text":
+		return m.Text.Body, nil
+	case "location":
+		l := m.Location
+		texto := fmt.Sprintf("[Ubicación compartida: %.6f, %.6f", l.Latitude, l.Longitude)
+		if l.Name != "" {
+			texto += " · " + l.Name
+		}
+		if l.Address != "" {
+			texto += " · " + l.Address
+		}
+		texto += "]"
+		return texto, map[string]interface{}{"lat": l.Latitude, "lng": l.Longitude, "nombre": l.Name, "direccion": l.Address}
+	}
+	return "", nil
+}
+
 // procesarAviso reparte lo que escribieron los clientes y el dueño
 func procesarAviso(db *gorm.DB, tenant string, aviso avisoMeta) {
 
@@ -75,10 +97,11 @@ func procesarAviso(db *gorm.DB, tenant string, aviso avisoMeta) {
 			idTelefono := cambio.Value.Metadata.IDTelefono
 
 			for _, m := range cambio.Value.Messages {
-				if m.Type != "text" {
+				texto, ubicacion := textoDeMensaje(m)
+				if texto == "" {
 					continue
 				}
-				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: m.From, Texto: m.Text.Body}
+				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: m.From, Texto: texto, Ubicacion: ubicacion}
 				if err := ProcesarMensajeWhatsApp(db, tenant, msg); err != nil {
 					logging.Error.Printf("error atendiendo mensaje de WhatsApp: %v", err)
 				}
