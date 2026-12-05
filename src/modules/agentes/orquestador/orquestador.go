@@ -2,6 +2,8 @@ package orquestador
 
 import (
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -13,9 +15,11 @@ import (
 
 // Contexto identifica el negocio y la sede desde donde se pregunta.
 type Contexto struct {
-	DB         *gorm.DB
-	SedeID     int64
-	TenantSlug string
+	DB            *gorm.DB
+	SedeID        int64
+	TenantSlug    string
+	Modelo        string
+	ImagenCliente *gemini.Imagen // foto que envió el cliente en este mensaje, si la hay
 }
 
 // HerramientaRegistrarPedido le permite a un agente que atiende clientes
@@ -111,6 +115,97 @@ func HerramientaSearchProducts(ctx Contexto) gemini.Herramienta {
 			return map[string]interface{}{"productos": productos}, nil
 		},
 	}
+}
+
+// instruccionesComparar le dice a Gemini cómo comparar la foto del cliente
+// con las fotos de los productos.
+const instruccionesComparar = "Compara la imagen 1, que es la foto que envió un cliente, con cada imagen de producto. " +
+	"Para cada producto di su código, si el parecido es alto, medio o bajo, y una razón corta " +
+	"(tipo de prenda, color, estampado, corte). Al final di cuál coincide mejor, o \"ninguno\" " +
+	"si ninguno se parece. Responde corto."
+
+// HerramientaCompareWithCatalog le permite a un agente comparar la foto que
+// envió el cliente con las fotos de productos del catálogo.
+func HerramientaCompareWithCatalog(ctx Contexto) gemini.Herramienta {
+
+	return gemini.Herramienta{
+		Nombre: "compareWithCatalog",
+		Descripcion: "Compara la foto que envió el cliente con las fotos de productos del catálogo. " +
+			"Úsala después de searchProducts, con los códigos de los productos que tienen foto (máximo 5). " +
+			"Devuelve qué tan parecido es cada uno y cuál coincide mejor.",
+		Parametros: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"product_codes": map[string]interface{}{
+					"type":        "array",
+					"items":       map[string]interface{}{"type": "string"},
+					"description": "Códigos de los productos a comparar, tomados de searchProducts (máximo 5)",
+				},
+			},
+			"required": []string{"product_codes"},
+		},
+		Ejecutar: func(args map[string]interface{}) (interface{}, error) {
+			if ctx.ImagenCliente == nil {
+				return map[string]interface{}{"motivo": "el cliente no envió una foto en este mensaje; pídele que la envíe de nuevo"}, nil
+			}
+
+			lista, _ := args["product_codes"].([]interface{})
+			codigos := make([]string, 0, len(lista))
+			for _, c := range lista {
+				if s, ok := c.(string); ok {
+					codigos = append(codigos, s)
+				}
+			}
+
+			fotos, err := herramientas.FotosDeProductos(ctx.DB, ctx.SedeID, codigos)
+			if err != nil || len(fotos) == 0 {
+				return map[string]interface{}{"motivo": "esos productos no tienen foto para comparar"}, nil
+			}
+
+			imagenes := []gemini.Imagen{*ctx.ImagenCliente}
+			listado := "Imagen 1: foto del cliente.\n"
+			for _, f := range fotos {
+				datos, mime, err := descargarFoto(f.ImagenURL)
+				if err != nil {
+					continue
+				}
+				imagenes = append(imagenes, gemini.Imagen{Datos: datos, MimeType: mime})
+				listado += fmt.Sprintf("Imagen %d: producto %s (%s).\n", len(imagenes), f.Codigo, f.Nombre)
+			}
+			if len(imagenes) == 1 {
+				return map[string]interface{}{"motivo": "no se pudieron descargar las fotos de los productos"}, nil
+			}
+
+			comparacion, err := gemini.Generar(ctx.Modelo, instruccionesComparar, []gemini.Mensaje{{Texto: listado, Imagenes: imagenes}})
+			if err != nil {
+				return map[string]interface{}{"motivo": "no se pudieron comparar las fotos"}, nil
+			}
+			return map[string]interface{}{"comparacion": comparacion}, nil
+		},
+	}
+}
+
+var clienteFotos = &http.Client{Timeout: 15 * time.Second}
+
+// descargarFoto baja la foto de un producto (máximo 5 MB).
+func descargarFoto(direccion string) ([]byte, string, error) {
+	resp, err := clienteFotos.Get(direccion)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("la foto respondió con código %d", resp.StatusCode)
+	}
+	datos, err := io.ReadAll(io.LimitReader(resp.Body, 5<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	mime := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+	if !strings.HasPrefix(mime, "image/") {
+		mime = http.DetectContentType(datos)
+	}
+	return datos, mime, nil
 }
 
 type moduloInstalado struct {

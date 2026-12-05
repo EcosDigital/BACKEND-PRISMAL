@@ -17,9 +17,9 @@ const baseURL = "https://generativelanguage.googleapis.com/v1beta/models/"
 
 // Mensaje es un turno de la conversación que se le envía al modelo.
 type Mensaje struct {
-	EsIA   bool
-	Texto  string
-	Imagen *Imagen
+	EsIA     bool
+	Texto    string
+	Imagenes []Imagen
 }
 
 // Imagen es una foto que acompaña un mensaje (por ejemplo, la que envía un cliente).
@@ -197,10 +197,10 @@ func armarContents(conversacion []Mensaje) []content {
 			role = "model"
 		}
 		partes := []part{{Text: m.Texto}}
-		if m.Imagen != nil {
+		for _, img := range m.Imagenes {
 			partes = append(partes, part{InlineData: &inlineData{
-				MimeType: m.Imagen.MimeType,
-				Data:     base64.StdEncoding.EncodeToString(m.Imagen.Datos),
+				MimeType: img.MimeType,
+				Data:     base64.StdEncoding.EncodeToString(img.Datos),
 			}})
 		}
 		contents = append(contents, content{Role: role, Parts: partes})

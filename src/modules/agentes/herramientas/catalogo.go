@@ -17,6 +17,36 @@ type ProductoCatalogo struct {
 	TieneFoto     bool     `json:"tiene_foto"`
 }
 
+// FotoProducto es la foto de un producto del catálogo.
+type FotoProducto struct {
+	Codigo    string
+	Nombre    string
+	ImagenURL string `gorm:"column:imagen_url"`
+}
+
+// FotosDeProductos devuelve, de los códigos dados, los productos del catálogo
+// de la sede que tienen foto (máximo 5).
+func FotosDeProductos(db *gorm.DB, sedeID int64, codigos []string) ([]FotoProducto, error) {
+
+	if len(codigos) == 0 {
+		return []FotoProducto{}, nil
+	}
+
+	var results []FotoProducto
+	err := db.Raw(`
+		SELECT DISTINCT a.codigo, a.nombre, a.imagen_url
+		FROM inventario.cfg_catalogos c
+		JOIN inventario.cfg_catalogo_articulos ca ON ca.id_catalogo = c.id
+		JOIN inventario.cfg_articulos a ON a.id = ca.id_articulo AND a.is_active
+		WHERE c.id_sede = ? AND c.is_active AND a.imagen_url IS NOT NULL AND a.codigo IN ?
+		LIMIT 5`, sedeID, codigos).Scan(&results).Error
+
+	if results == nil {
+		results = []FotoProducto{}
+	}
+	return results, err
+}
+
 // BuscarProductos busca en el catálogo de la sede los productos cuyo nombre o
 // descripción tenga alguna de las palabras; primero los que tienen más.
 func BuscarProductos(db *gorm.DB, sedeID int64, palabras []string) ([]ProductoCatalogo, error) {

@@ -59,7 +59,11 @@ func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug 
 		return "", err
 	}
 
-	conversacion := append(historial, gemini.Mensaje{EsIA: false, Texto: mensaje, Imagen: imagen})
+	nuevo := gemini.Mensaje{EsIA: false, Texto: mensaje}
+	if imagen != nil {
+		nuevo.Imagenes = []gemini.Imagen{*imagen}
+	}
+	conversacion := append(historial, nuevo)
 
 	instrucciones := fmt.Sprintf("Te llamas %s.\n\n%s\n\n"+
 		"Si te preguntan por datos del negocio (productos, precios, disponibilidad, etc.), usa la herramienta "+
@@ -71,7 +75,7 @@ func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug 
 		instrucciones += reglasClientes
 	}
 
-	ctx := orquestador.Contexto{DB: db, SedeID: sedeID, TenantSlug: tenantSlug}
+	ctx := orquestador.Contexto{DB: db, SedeID: sedeID, TenantSlug: tenantSlug, Modelo: agente.Modelo, ImagenCliente: imagen}
 
 	// el agente puede consultar a los encargados de módulo, pero no a sí mismo
 	consultar, err := orquestador.HerramientaConsultarEncargado(ctx, agente.ID, nil, agente.ParaClientes)
@@ -93,6 +97,8 @@ func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug 
 		switch nombre {
 		case "searchProducts":
 			herramientasAgente = append(herramientasAgente, orquestador.HerramientaSearchProducts(ctx))
+		case "compareWithCatalog":
+			herramientasAgente = append(herramientasAgente, orquestador.HerramientaCompareWithCatalog(ctx))
 		}
 	}
 
