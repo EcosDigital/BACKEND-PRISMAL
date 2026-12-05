@@ -74,6 +74,45 @@ func HerramientaRegistrarPedido(ctx Contexto, agenteNombre string) gemini.Herram
 	}
 }
 
+// HerramientaSearchProducts le permite a un agente que atiende clientes buscar
+// productos en el catálogo de la sede, sin ser encargado del inventario.
+func HerramientaSearchProducts(ctx Contexto) gemini.Herramienta {
+
+	return gemini.Herramienta{
+		Nombre: "searchProducts",
+		Descripcion: "Busca productos en el catálogo del negocio por palabras clave (tipo de producto, color, material, estilo). " +
+			"Devuelve hasta 10 con nombre, código, precio, si está disponible y si tiene foto. " +
+			"Ofrece SOLO productos que vengan en el resultado; si viene vacío, dilo sin inventar.",
+		Parametros: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"keywords": map[string]interface{}{
+					"type":        "array",
+					"items":       map[string]interface{}{"type": "string"},
+					"description": "Palabras a buscar y sus sinónimos, por ejemplo [\"camisa\", \"azul\", \"cuadros\"]",
+				},
+			},
+			"required": []string{"keywords"},
+		},
+		Ejecutar: func(args map[string]interface{}) (interface{}, error) {
+			lista, _ := args["keywords"].([]interface{})
+			palabras := make([]string, 0, len(lista))
+			for _, p := range lista {
+				if s, ok := p.(string); ok {
+					palabras = append(palabras, s)
+				}
+			}
+
+			productos, err := herramientas.BuscarProductos(ctx.DB, ctx.SedeID, palabras)
+			if err != nil {
+				// por ejemplo, el negocio no tiene instalado el inventario
+				return map[string]interface{}{"productos": []interface{}{}, "motivo": "no se pudo consultar el catálogo"}, nil
+			}
+			return map[string]interface{}{"productos": productos}, nil
+		},
+	}
+}
+
 type moduloInstalado struct {
 	ID     int
 	Codigo string

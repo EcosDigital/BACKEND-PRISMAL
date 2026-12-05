@@ -172,6 +172,22 @@ func ExistsEncargadoActivo(db *gorm.DB, idModuloRef int64, excluirID int64) (boo
 
 }
 
+// consultar las herramientas activas del agente (details.tools.function_calls,
+// con la misma forma que en Shenlong)
+func ListHerramientasActivas(db *gorm.DB, idAgente int) ([]string, error) {
+
+	var nombres []string
+
+	err := db.Raw(`
+		SELECT f->>'name'
+		FROM agentes.cfg_agentes a,
+		     jsonb_array_elements(COALESCE(a.details->'tools'->'function_calls', '[]'::jsonb)) f
+		WHERE a.id = ? AND COALESCE((f->>'enabled')::boolean, false)`, idAgente).Scan(&nombres).Error
+
+	return nombres, err
+
+}
+
 // consultar la sede a la que pertenece el agente
 func GetSedeAgente(db *gorm.DB, id int64) (int64, error) {
 

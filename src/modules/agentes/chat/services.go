@@ -84,6 +84,18 @@ func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug 
 		herramientasAgente = append(herramientasAgente, orquestador.HerramientaRegistrarPedido(ctx, agente.Nombre))
 	}
 
+	// herramientas que el negocio activó para este agente
+	activas, err := configuracion.ListHerramientasActivas(db, agente.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, nombre := range activas {
+		switch nombre {
+		case "searchProducts":
+			herramientasAgente = append(herramientasAgente, orquestador.HerramientaSearchProducts(ctx))
+		}
+	}
+
 	return gemini.GenerarConHerramientas(agente.Modelo, instrucciones, conversacion, herramientasAgente)
 
 }
