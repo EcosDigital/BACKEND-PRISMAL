@@ -284,7 +284,13 @@ func ProcesarLoteWhatsApp(db *gorm.DB, tenantSlug string, lote []MensajeWhatsApp
 			return &gemini.Imagen{Datos: datos, MimeType: mime}, nil
 		},
 		EnviarFoto: func(link, pie string) error {
-			return whatsapp.EnviarImagen(primero.IDTelefonoMeta, llave, primero.Telefono, link, pie)
+			id, err := whatsapp.EnviarImagen(primero.IDTelefonoMeta, llave, primero.Telefono, link, pie)
+			if err != nil {
+				return err
+			}
+			// la siguiente foto sale cuando Meta confirma esta, para que lleguen en orden
+			esperarConfirmacion(id, esperaConfirmacionFoto)
+			return nil
 		},
 	}
 

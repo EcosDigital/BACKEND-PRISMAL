@@ -102,8 +102,9 @@ func ponerDestinatario(datos map[string]interface{}, telefonoCliente string) {
 	}
 }
 
-// EnviarImagen le manda al cliente una foto, por su dirección pública, con un pie de foto.
-func EnviarImagen(idTelefonoMeta, llave, telefonoCliente, link, pie string) error {
+// EnviarImagen le manda al cliente una foto, por su dirección pública, con un
+// pie de foto. Devuelve el identificador del mensaje en Meta.
+func EnviarImagen(idTelefonoMeta, llave, telefonoCliente, link, pie string) (string, error) {
 	datos := map[string]interface{}{
 		"messaging_product": "whatsapp",
 		"recipient_type":    "individual",
@@ -111,7 +112,30 @@ func EnviarImagen(idTelefonoMeta, llave, telefonoCliente, link, pie string) erro
 		"image":             map[string]string{"link": link, "caption": pie},
 	}
 	ponerDestinatario(datos, telefonoCliente)
-	return llamarMeta(http.MethodPost, idTelefonoMeta+"/messages", llave, datos, nil)
+
+	var resp struct {
+		Messages []struct {
+			ID string `json:"id"`
+		} `json:"messages"`
+	}
+	if err := llamarMeta(http.MethodPost, idTelefonoMeta+"/messages", llave, datos, &resp); err != nil {
+		return "", err
+	}
+	if len(resp.Messages) == 0 {
+		return "", nil
+	}
+	return resp.Messages[0].ID, nil
+}
+
+// MarcarEscribiendo marca el mensaje del cliente como leído y le muestra
+// "escribiendo…" mientras se prepara la respuesta.
+func MarcarEscribiendo(idTelefonoMeta, llave, idMensaje string) error {
+	return llamarMeta(http.MethodPost, idTelefonoMeta+"/messages", llave, map[string]interface{}{
+		"messaging_product": "whatsapp",
+		"status":            "read",
+		"message_id":        idMensaje,
+		"typing_indicator":  map[string]string{"type": "text"},
+	}, nil)
 }
 
 // motivoMeta lee la explicación que Meta da cuando rechaza un pedido (no incluye la llave)

@@ -254,8 +254,6 @@ func HerramientaSendProductPhotos(ctx Contexto) gemini.Herramienta {
 					continue
 				}
 				enviadas = append(enviadas, pie)
-				// una pequeña pausa para que lleguen en orden
-				time.Sleep(400 * time.Millisecond)
 			}
 
 			if len(enviadas) == 0 {

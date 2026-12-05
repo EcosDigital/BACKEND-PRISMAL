@@ -102,6 +102,13 @@ func procesarAviso(db *gorm.DB, tenant string, aviso avisoMeta) {
 
 			idTelefono := cambio.Value.Metadata.IDTelefono
 
+			// Meta confirma que salieron los mensajes que enviamos (fotos en orden)
+			for _, s := range cambio.Value.Statuses {
+				if s.Status == "sent" || s.Status == "failed" {
+					avisarConfirmacion(s.ID)
+				}
+			}
+
 			for _, m := range cambio.Value.Messages {
 				texto, ubicacion := textoDeMensaje(m)
 				if texto == "" {

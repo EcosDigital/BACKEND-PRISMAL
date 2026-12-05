@@ -4,13 +4,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ecosistema/core/src/modules/agentes/configuracion"
+	"github.com/ecosistema/core/src/shared/integraciones/whatsapp"
 	"github.com/ecosistema/core/src/shared/logging"
 	"gorm.io/gorm"
 )
 
 // esperaAgrupar es cuánto se espera a que el cliente termine de escribir
 // antes de responder todo junto (por ejemplo, una foto y dos mensajes).
-const esperaAgrupar = 4 * time.Second
+const esperaAgrupar = 3 * time.Second
 
 // colaChat guarda los mensajes de un chat que esperan respuesta. Su candado
 // hace que los lotes de un mismo chat se atiendan de uno en uno y en orden.
@@ -30,6 +32,9 @@ var (
 func EncolarMensajeWhatsApp(db *gorm.DB, tenant string, msg MensajeWhatsApp) {
 
 	clave := tenant + "|" + msg.IDTelefonoMeta + "|" + msg.Telefono
+
+	// el cliente ve "escribiendo…" mientras se espera y se prepara la respuesta
+	go mostrarEscribiendo(db, msg)
 
 	colasMu.Lock()
 	defer colasMu.Unlock()
@@ -53,6 +58,30 @@ func EncolarMensajeWhatsApp(db *gorm.DB, tenant string, msg MensajeWhatsApp) {
 		c.temporizador.Stop()
 	}
 	c.temporizador = time.AfterFunc(esperaAgrupar, func() { atenderCola(db, tenant, clave, c) })
+}
+
+// mostrarEscribiendo marca el mensaje como leído y le muestra "escribiendo…"
+// al cliente, salvo que el agente esté apagado o el dueño esté atendiendo.
+func mostrarEscribiendo(db *gorm.DB, msg MensajeWhatsApp) {
+
+	agentes, err := configuracion.FilterAgentePorTelefonoMeta(db, msg.IDTelefonoMeta)
+	if err != nil || len(agentes) == 0 || !agentes[0].IsActive {
+		return
+	}
+
+	pausado, err := ExistsPausaDueno(db, agentes[0].ID, msg.Telefono)
+	if err != nil || pausado {
+		return
+	}
+
+	llave, err := whatsapp.DescifrarLlave(agentes[0].LlaveCifrada)
+	if err != nil {
+		return
+	}
+
+	if err := whatsapp.MarcarEscribiendo(msg.IDTelefonoMeta, llave, msg.IDMensajeMeta); err != nil {
+		logging.Error.Printf("no se pudo mostrar 'escribiendo' en WhatsApp: %v", err)
+	}
 }
 
 // atenderCola responde los mensajes que esperan en un chat.

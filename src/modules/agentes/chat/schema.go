@@ -49,6 +49,10 @@ type avisoMeta struct {
 				} `json:"metadata"`
 				Messages      []mensajeMeta `json:"messages"`
 				MessageEchoes []mensajeMeta `json:"message_echoes"`
+				Statuses      []struct {
+					ID     string `json:"id"`
+					Status string `json:"status"`
+				} `json:"statuses"`
 			} `json:"value"`
 		} `json:"changes"`
 	} `json:"entry"`
