@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,8 +17,20 @@ const baseURL = "https://generativelanguage.googleapis.com/v1beta/models/"
 
 // Mensaje es un turno de la conversación que se le envía al modelo.
 type Mensaje struct {
-	EsIA  bool
-	Texto string
+	EsIA   bool
+	Texto  string
+	Imagen *Imagen
+}
+
+// Imagen es una foto que acompaña un mensaje (por ejemplo, la que envía un cliente).
+type Imagen struct {
+	Datos    []byte
+	MimeType string
+}
+
+type inlineData struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
 }
 
 // Herramienta es una consulta que el modelo puede pedir mientras arma su
@@ -31,6 +44,7 @@ type Herramienta struct {
 
 type part struct {
 	Text             string            `json:"text,omitempty"`
+	InlineData       *inlineData       `json:"inlineData,omitempty"`
 	FunctionCall     *functionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *functionResponse `json:"functionResponse,omitempty"`
 	// Gemini 3 exige devolver esta firma junto a cada consulta que pidió
@@ -182,7 +196,14 @@ func armarContents(conversacion []Mensaje) []content {
 		if m.EsIA {
 			role = "model"
 		}
-		contents = append(contents, content{Role: role, Parts: []part{{Text: m.Texto}}})
+		partes := []part{{Text: m.Texto}}
+		if m.Imagen != nil {
+			partes = append(partes, part{InlineData: &inlineData{
+				MimeType: m.Imagen.MimeType,
+				Data:     base64.StdEncoding.EncodeToString(m.Imagen.Datos),
+			}})
+		}
+		contents = append(contents, content{Role: role, Parts: partes})
 	}
 
 	return contents

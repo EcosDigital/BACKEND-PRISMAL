@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -65,6 +66,35 @@ func EnviarTexto(idTelefonoMeta, llave, telefonoCliente, texto string) error {
 	}
 
 	return nil
+}
+
+// DescargarImagen baja la foto que envió el cliente (máximo 5 MB)
+func DescargarImagen(idMedia, llave string) ([]byte, string, error) {
+	var info struct {
+		URL      string `json:"url"`
+		MimeType string `json:"mime_type"`
+	}
+	if err := llamarMeta(http.MethodGet, idMedia, llave, nil, &info); err != nil {
+		return nil, "", err
+	}
+	req, err := http.NewRequest(http.MethodGet, info.URL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+llave)
+	resp, err := clienteHTTP.Do(req)
+	if err != nil {
+		return nil, "", errors.New("no se pudo descargar la imagen de Meta")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("Meta rechazó la descarga de la imagen (código %d)", resp.StatusCode)
+	}
+	datos, err := io.ReadAll(io.LimitReader(resp.Body, 5<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	return datos, info.MimeType, nil
 }
 
 // motivoMeta lee la explicación que Meta da cuando rechaza un pedido (no incluye la llave)

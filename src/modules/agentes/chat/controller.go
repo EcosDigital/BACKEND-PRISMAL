@@ -84,6 +84,12 @@ func textoDeMensaje(m mensajeMeta) (string, map[string]interface{}) {
 		}
 		texto += "]"
 		return texto, map[string]interface{}{"lat": l.Latitude, "lng": l.Longitude, "nombre": l.Name, "direccion": l.Address}
+	case "image":
+		texto := "[El cliente envió una imagen]"
+		if m.Image.Caption != "" {
+			texto += " " + m.Image.Caption
+		}
+		return texto, nil
 	}
 	return "", nil
 }
@@ -110,7 +116,7 @@ func procesarAviso(db *gorm.DB, tenant string, aviso avisoMeta) {
 					logging.Error.Printf("mensaje de WhatsApp sin número ni código de usuario (%s)", m.ID)
 					continue
 				}
-				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: remitente, Texto: texto, Ubicacion: ubicacion}
+				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: remitente, Texto: texto, Ubicacion: ubicacion, IDImagen: m.Image.ID}
 				if err := ProcesarMensajeWhatsApp(db, tenant, msg); err != nil {
 					logging.Error.Printf("error atendiendo mensaje de WhatsApp: %v", err)
 				}

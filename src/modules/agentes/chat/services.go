@@ -47,7 +47,7 @@ type datosAgente struct {
 }
 
 // generarRespuesta arma la conversación y consulta a Gemini.
-func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug string, chatID map[string]interface{}, mensaje string) (string, error) {
+func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug string, chatID map[string]interface{}, mensaje string, imagen *gemini.Imagen) (string, error) {
 
 	limite := limiteHistorial
 	if agente.ParaClientes {
@@ -59,7 +59,7 @@ func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug 
 		return "", err
 	}
 
-	conversacion := append(historial, gemini.Mensaje{EsIA: false, Texto: mensaje})
+	conversacion := append(historial, gemini.Mensaje{EsIA: false, Texto: mensaje, Imagen: imagen})
 
 	instrucciones := fmt.Sprintf("Te llamas %s.\n\n%s\n\n"+
 		"Si te preguntan por datos del negocio (productos, precios, disponibilidad, etc.), usa la herramienta "+
@@ -123,7 +123,7 @@ func EnviarMensaje(db *gorm.DB, req *ChatRequest) (ChatResponse, error) {
 		Instrucciones: agente.Instrucciones,
 		Modelo:        agente.Modelo,
 		ParaClientes:  agente.IDModuloRef == nil,
-	}, req.SedeID, req.TenantSlug, chatID, req.Mensaje)
+	}, req.SedeID, req.TenantSlug, chatID, req.Mensaje, nil)
 	if err != nil {
 		return ChatResponse{}, err
 	}
@@ -184,6 +184,9 @@ func ProcesarMensajeWhatsApp(db *gorm.DB, tenantSlug string, msg MensajeWhatsApp
 	if msg.Ubicacion != nil {
 		detalleCliente["ubicacion"] = msg.Ubicacion
 	}
+	if msg.IDImagen != "" {
+		detalleCliente["imagen"] = map[string]interface{}{"id_media": msg.IDImagen}
+	}
 
 	pausado, err := ExistsPausaDueno(db, agente.ID, msg.Telefono)
 	if err != nil {
@@ -195,18 +198,30 @@ func ProcesarMensajeWhatsApp(db *gorm.DB, tenantSlug string, msg MensajeWhatsApp
 		return CreateMensaje(db, msg.Texto, false, detalleCliente, agente.EmpresaID)
 	}
 
+	llave, err := whatsapp.DescifrarLlave(agente.LlaveCifrada)
+	if err != nil {
+		return err
+	}
+
+	// si el cliente envió una foto, se descarga para que la IA la vea
+	texto := msg.Texto
+	var imagen *gemini.Imagen
+	if msg.IDImagen != "" {
+		datos, mime, err := whatsapp.DescargarImagen(msg.IDImagen, llave)
+		if err != nil {
+			texto += " (no se pudo descargar la imagen)"
+		} else {
+			imagen = &gemini.Imagen{Datos: datos, MimeType: mime}
+		}
+	}
+
 	respuesta, err := generarRespuesta(db, datosAgente{
 		ID:            agente.ID,
 		Nombre:        agente.Nombre,
 		Instrucciones: agente.Instrucciones,
 		Modelo:        agente.Modelo,
 		ParaClientes:  true,
-	}, agente.SedeID, tenantSlug, chatID, msg.Texto)
-	if err != nil {
-		return err
-	}
-
-	llave, err := whatsapp.DescifrarLlave(agente.LlaveCifrada)
+	}, agente.SedeID, tenantSlug, chatID, texto, imagen)
 	if err != nil {
 		return err
 	}

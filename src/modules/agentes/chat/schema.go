@@ -29,6 +29,11 @@ type mensajeMeta struct {
 		Name      string  `json:"name"`
 		Address   string  `json:"address"`
 	} `json:"location"`
+	Image struct {
+		ID       string `json:"id"`
+		MimeType string `json:"mime_type"`
+		Caption  string `json:"caption"`
+	} `json:"image"`
 	// código de usuario que Meta envía cuando oculta el número de la persona
 	FromUserID string `json:"from_user_id"`
 	ToUserID   string `json:"to_user_id"`
@@ -56,4 +61,5 @@ type MensajeWhatsApp struct {
 	Telefono       string
 	Texto          string
 	Ubicacion      map[string]interface{}
+	IDImagen       string
 }
