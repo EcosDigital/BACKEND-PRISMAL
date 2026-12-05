@@ -3,7 +3,9 @@ package orquestador
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +22,10 @@ type Contexto struct {
 	TenantSlug    string
 	Modelo        string
 	ImagenCliente *gemini.Imagen // foto que envió el cliente en este mensaje, si la hay
+
+	// solo cuando el agente atiende por WhatsApp
+	UltimaImagen func() (*gemini.Imagen, error) // última foto del cliente en el chat
+	EnviarFoto   func(link, pie string) error   // envía una foto al cliente
 }
 
 // HerramientaRegistrarPedido le permite a un agente que atiende clientes
@@ -145,8 +151,13 @@ func HerramientaCompareWithCatalog(ctx Contexto) gemini.Herramienta {
 			"required": []string{"product_codes"},
 		},
 		Ejecutar: func(args map[string]interface{}) (interface{}, error) {
-			if ctx.ImagenCliente == nil {
-				return map[string]interface{}{"motivo": "el cliente no envió una foto en este mensaje; pídele que la envíe de nuevo"}, nil
+			// la foto de este mensaje o, si no hay, la última que envió en el chat
+			imagenCliente := ctx.ImagenCliente
+			if imagenCliente == nil && ctx.UltimaImagen != nil {
+				imagenCliente, _ = ctx.UltimaImagen()
+			}
+			if imagenCliente == nil {
+				return map[string]interface{}{"motivo": "no hay una foto reciente del cliente; pídele que la envíe"}, nil
 			}
 
 			lista, _ := args["product_codes"].([]interface{})
@@ -162,7 +173,7 @@ func HerramientaCompareWithCatalog(ctx Contexto) gemini.Herramienta {
 				return map[string]interface{}{"motivo": "esos productos no tienen foto para comparar"}, nil
 			}
 
-			imagenes := []gemini.Imagen{*ctx.ImagenCliente}
+			imagenes := []gemini.Imagen{*imagenCliente}
 			listado := "Imagen 1: foto del cliente.\n"
 			for _, f := range fotos {
 				datos, mime, err := descargarFoto(f.ImagenURL)
@@ -183,6 +194,89 @@ func HerramientaCompareWithCatalog(ctx Contexto) gemini.Herramienta {
 			return map[string]interface{}{"comparacion": comparacion}, nil
 		},
 	}
+}
+
+// HerramientaSendProductPhotos le permite al agente enviarle al cliente por
+// WhatsApp las fotos de los productos que le ofrece, numeradas y con precio.
+func HerramientaSendProductPhotos(ctx Contexto) gemini.Herramienta {
+
+	return gemini.Herramienta{
+		Nombre: "sendProductPhotos",
+		Descripcion: "Envía al cliente por WhatsApp las fotos de los productos que le ofreces (máximo 5), en el orden dado, " +
+			"cada una con su número, nombre y precio como pie de foto. Úsala siempre que le ofrezcas productos que tienen foto. " +
+			"Después NO repitas la lista en tu respuesta: refiérete a los productos por su número y pregunta cuál le gusta.",
+		Parametros: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"product_codes": map[string]interface{}{
+					"type":        "array",
+					"items":       map[string]interface{}{"type": "string"},
+					"description": "Códigos de los productos a mostrar, en el orden en que los ofreces (máximo 5)",
+				},
+			},
+			"required": []string{"product_codes"},
+		},
+		Ejecutar: func(args map[string]interface{}) (interface{}, error) {
+			if ctx.EnviarFoto == nil {
+				return map[string]interface{}{"motivo": "las fotos solo se pueden enviar por WhatsApp"}, nil
+			}
+
+			lista, _ := args["product_codes"].([]interface{})
+			codigos := make([]string, 0, len(lista))
+			for _, c := range lista {
+				if s, ok := c.(string); ok {
+					codigos = append(codigos, s)
+				}
+			}
+
+			fotos, err := herramientas.FotosDeProductos(ctx.DB, ctx.SedeID, codigos)
+			if err != nil || len(fotos) == 0 {
+				return map[string]interface{}{"motivo": "esos productos no tienen foto"}, nil
+			}
+
+			porCodigo := map[string]herramientas.FotoProducto{}
+			for _, f := range fotos {
+				porCodigo[f.Codigo] = f
+			}
+
+			// en el orden en que el agente los ofrece, cada foto con su número
+			var enviadas []string
+			for _, c := range codigos {
+				f, ok := porCodigo[c]
+				if !ok {
+					continue
+				}
+				pie := fmt.Sprintf("%d. %s", len(enviadas)+1, f.Nombre)
+				if f.PrecioPublico != nil {
+					pie += " · $" + formatoPesos(*f.PrecioPublico)
+				}
+				if err := ctx.EnviarFoto(f.ImagenURL, pie); err != nil {
+					continue
+				}
+				enviadas = append(enviadas, pie)
+				// una pequeña pausa para que lleguen en orden
+				time.Sleep(400 * time.Millisecond)
+			}
+
+			if len(enviadas) == 0 {
+				return map[string]interface{}{"motivo": "no se pudieron enviar las fotos"}, nil
+			}
+			return map[string]interface{}{"fotos_enviadas": enviadas}, nil
+		},
+	}
+}
+
+// formatoPesos escribe un precio como en Colombia: 199900 -> "199.900".
+func formatoPesos(valor float64) string {
+	s := strconv.FormatInt(int64(math.Round(valor)), 10)
+	var b strings.Builder
+	for i, r := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte('.')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 var clienteFotos = &http.Client{Timeout: 15 * time.Second}

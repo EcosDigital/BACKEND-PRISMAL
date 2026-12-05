@@ -61,6 +61,29 @@ func ListUltimosMensajes(db *gorm.DB, filtro map[string]interface{}, limite int)
 
 }
 
+// consultar el identificador de la última foto que envió el cliente en ese
+// chat durante el último día (Meta la guarda por un tiempo limitado)
+func UltimaImagenChat(db *gorm.DB, chatID map[string]interface{}) (string, error) {
+
+	filtroJSON, err := json.Marshal(chatID)
+	if err != nil {
+		return "", err
+	}
+
+	var idMedia string
+
+	err = db.Raw(`
+		SELECT detalle->'imagen'->>'id_media'
+		FROM agentes.mov_mensajes
+		WHERE detalle @> ?::jsonb AND detalle->'imagen' IS NOT NULL
+		  AND created_at > NOW() - INTERVAL '1 day'
+		ORDER BY created_at DESC
+		LIMIT 1`, string(filtroJSON)).Scan(&idMedia).Error
+
+	return idMedia, err
+
+}
+
 // verificar si un mensaje de Meta ya se recibió antes
 func ExistsMensajeMeta(db *gorm.DB, idMensajeMeta string) (bool, error) {
 

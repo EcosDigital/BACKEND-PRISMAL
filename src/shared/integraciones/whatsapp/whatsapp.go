@@ -36,12 +36,7 @@ func EnviarTexto(idTelefonoMeta, llave, telefonoCliente, texto string) error {
 		"type":              "text",
 		"text":              map[string]string{"body": texto},
 	}
-	// los códigos de usuario de Meta llevan un punto (CO.123...); los teléfonos son solo dígitos
-	if strings.Contains(telefonoCliente, ".") {
-		datos["recipient"] = telefonoCliente
-	} else {
-		datos["to"] = telefonoCliente
-	}
+	ponerDestinatario(datos, telefonoCliente)
 
 	cuerpo, err := json.Marshal(datos)
 	if err != nil {
@@ -95,6 +90,28 @@ func DescargarImagen(idMedia, llave string) ([]byte, string, error) {
 		return nil, "", err
 	}
 	return datos, info.MimeType, nil
+}
+
+// ponerDestinatario indica a quién va el mensaje: los códigos de usuario de
+// Meta llevan un punto (CO.123...); los teléfonos son solo dígitos.
+func ponerDestinatario(datos map[string]interface{}, telefonoCliente string) {
+	if strings.Contains(telefonoCliente, ".") {
+		datos["recipient"] = telefonoCliente
+	} else {
+		datos["to"] = telefonoCliente
+	}
+}
+
+// EnviarImagen le manda al cliente una foto, por su dirección pública, con un pie de foto.
+func EnviarImagen(idTelefonoMeta, llave, telefonoCliente, link, pie string) error {
+	datos := map[string]interface{}{
+		"messaging_product": "whatsapp",
+		"recipient_type":    "individual",
+		"type":              "image",
+		"image":             map[string]string{"link": link, "caption": pie},
+	}
+	ponerDestinatario(datos, telefonoCliente)
+	return llamarMeta(http.MethodPost, idTelefonoMeta+"/messages", llave, datos, nil)
 }
 
 // motivoMeta lee la explicación que Meta da cuando rechaza un pedido (no incluye la llave)

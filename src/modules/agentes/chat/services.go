@@ -3,6 +3,7 @@ package chat
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ecosistema/core/src/modules/agentes/configuracion"
 	"github.com/ecosistema/core/src/modules/agentes/orquestador"
@@ -46,8 +47,15 @@ type datosAgente struct {
 	ParaClientes  bool
 }
 
+// canalWhatsApp es lo que algunas herramientas necesitan cuando el agente
+// atiende por WhatsApp: la última foto del chat y enviar fotos al cliente.
+type canalWhatsApp struct {
+	UltimaImagen func() (*gemini.Imagen, error)
+	EnviarFoto   func(link, pie string) error
+}
+
 // generarRespuesta arma la conversación y consulta a Gemini.
-func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug string, chatID map[string]interface{}, mensaje string, imagen *gemini.Imagen) (string, error) {
+func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug string, chatID map[string]interface{}, mensaje string, imagen *gemini.Imagen, canal *canalWhatsApp) (string, error) {
 
 	limite := limiteHistorial
 	if agente.ParaClientes {
@@ -76,6 +84,10 @@ func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug 
 	}
 
 	ctx := orquestador.Contexto{DB: db, SedeID: sedeID, TenantSlug: tenantSlug, Modelo: agente.Modelo, ImagenCliente: imagen}
+	if canal != nil {
+		ctx.UltimaImagen = canal.UltimaImagen
+		ctx.EnviarFoto = canal.EnviarFoto
+	}
 
 	// el agente puede consultar a los encargados de módulo, pero no a sí mismo
 	consultar, err := orquestador.HerramientaConsultarEncargado(ctx, agente.ID, nil, agente.ParaClientes)
@@ -99,6 +111,8 @@ func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug 
 			herramientasAgente = append(herramientasAgente, orquestador.HerramientaSearchProducts(ctx))
 		case "compareWithCatalog":
 			herramientasAgente = append(herramientasAgente, orquestador.HerramientaCompareWithCatalog(ctx))
+		case "sendProductPhotos":
+			herramientasAgente = append(herramientasAgente, orquestador.HerramientaSendProductPhotos(ctx))
 		}
 	}
 
@@ -141,7 +155,7 @@ func EnviarMensaje(db *gorm.DB, req *ChatRequest) (ChatResponse, error) {
 		Instrucciones: agente.Instrucciones,
 		Modelo:        agente.Modelo,
 		ParaClientes:  agente.IDModuloRef == nil,
-	}, req.SedeID, req.TenantSlug, chatID, req.Mensaje, nil)
+	}, req.SedeID, req.TenantSlug, chatID, req.Mensaje, nil, nil)
 	if err != nil {
 		return ChatResponse{}, err
 	}
@@ -175,11 +189,14 @@ func detalleMensajeWhatsApp(chatID map[string]interface{}, autor, idMensajeMeta 
 	return detalle
 }
 
-// ProcesarMensajeWhatsApp recibe lo que escribió un cliente y le responde
-// por WhatsApp, salvo que el agente esté apagado o en pausa en ese chat.
-func ProcesarMensajeWhatsApp(db *gorm.DB, tenantSlug string, msg MensajeWhatsApp) error {
+// ProcesarLoteWhatsApp responde de una vez los mensajes que un cliente envió
+// seguidos (texto, fotos, ubicación), salvo que el agente esté apagado o en
+// pausa en ese chat.
+func ProcesarLoteWhatsApp(db *gorm.DB, tenantSlug string, lote []MensajeWhatsApp) error {
 
-	agentes, err := configuracion.FilterAgentePorTelefonoMeta(db, msg.IDTelefonoMeta)
+	primero := lote[0]
+
+	agentes, err := configuracion.FilterAgentePorTelefonoMeta(db, primero.IDTelefonoMeta)
 	if err != nil {
 		return err
 	}
@@ -188,32 +205,48 @@ func ProcesarMensajeWhatsApp(db *gorm.DB, tenantSlug string, msg MensajeWhatsApp
 	}
 	agente := agentes[0]
 
-	repetido, err := ExistsMensajeMeta(db, msg.IDMensajeMeta)
-	if err != nil {
-		return err
+	// Meta a veces avisa dos veces del mismo mensaje
+	var nuevos []MensajeWhatsApp
+	for _, m := range lote {
+		repetido, err := ExistsMensajeMeta(db, m.IDMensajeMeta)
+		if err != nil {
+			return err
+		}
+		if !repetido {
+			nuevos = append(nuevos, m)
+		}
 	}
-	if repetido {
+	if len(nuevos) == 0 {
 		return nil
 	}
 
-	chatID := detalleChatWhatsApp(agente.ID, msg.Telefono)
-	detalleCliente := detalleMensajeWhatsApp(chatID, "cliente", msg.IDMensajeMeta)
-	// la ubicación se guarda aparte para el futuro panel de emergencias
-	if msg.Ubicacion != nil {
-		detalleCliente["ubicacion"] = msg.Ubicacion
-	}
-	if msg.IDImagen != "" {
-		detalleCliente["imagen"] = map[string]interface{}{"id_media": msg.IDImagen}
+	chatID := detalleChatWhatsApp(agente.ID, primero.Telefono)
+
+	guardarCliente := func() error {
+		for _, m := range nuevos {
+			detalle := detalleMensajeWhatsApp(chatID, "cliente", m.IDMensajeMeta)
+			// la ubicación se guarda aparte para el futuro panel de emergencias
+			if m.Ubicacion != nil {
+				detalle["ubicacion"] = m.Ubicacion
+			}
+			if m.IDImagen != "" {
+				detalle["imagen"] = map[string]interface{}{"id_media": m.IDImagen}
+			}
+			if err := CreateMensaje(db, m.Texto, false, detalle, agente.EmpresaID); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
-	pausado, err := ExistsPausaDueno(db, agente.ID, msg.Telefono)
+	pausado, err := ExistsPausaDueno(db, agente.ID, primero.Telefono)
 	if err != nil {
 		return err
 	}
 
 	// si el agente no debe responder, igual se guarda lo que dijo el cliente
 	if !agente.IsActive || pausado {
-		return CreateMensaje(db, msg.Texto, false, detalleCliente, agente.EmpresaID)
+		return guardarCliente()
 	}
 
 	llave, err := whatsapp.DescifrarLlave(agente.LlaveCifrada)
@@ -221,16 +254,38 @@ func ProcesarMensajeWhatsApp(db *gorm.DB, tenantSlug string, msg MensajeWhatsApp
 		return err
 	}
 
-	// si el cliente envió una foto, se descarga para que la IA la vea
-	texto := msg.Texto
+	// lo que el cliente escribió seguido se le pasa a la IA como un solo
+	// mensaje; si envió fotos, la última se descarga para que la IA la vea
+	textos := make([]string, 0, len(nuevos))
 	var imagen *gemini.Imagen
-	if msg.IDImagen != "" {
-		datos, mime, err := whatsapp.DescargarImagen(msg.IDImagen, llave)
-		if err != nil {
-			texto += " (no se pudo descargar la imagen)"
-		} else {
-			imagen = &gemini.Imagen{Datos: datos, MimeType: mime}
+	for _, m := range nuevos {
+		texto := m.Texto
+		if m.IDImagen != "" {
+			datos, mime, err := whatsapp.DescargarImagen(m.IDImagen, llave)
+			if err != nil {
+				texto += " (no se pudo descargar la imagen)"
+			} else {
+				imagen = &gemini.Imagen{Datos: datos, MimeType: mime}
+			}
 		}
+		textos = append(textos, texto)
+	}
+
+	canal := &canalWhatsApp{
+		UltimaImagen: func() (*gemini.Imagen, error) {
+			idMedia, err := UltimaImagenChat(db, chatID)
+			if err != nil || idMedia == "" {
+				return nil, err
+			}
+			datos, mime, err := whatsapp.DescargarImagen(idMedia, llave)
+			if err != nil {
+				return nil, err
+			}
+			return &gemini.Imagen{Datos: datos, MimeType: mime}, nil
+		},
+		EnviarFoto: func(link, pie string) error {
+			return whatsapp.EnviarImagen(primero.IDTelefonoMeta, llave, primero.Telefono, link, pie)
+		},
 	}
 
 	respuesta, err := generarRespuesta(db, datosAgente{
@@ -239,16 +294,16 @@ func ProcesarMensajeWhatsApp(db *gorm.DB, tenantSlug string, msg MensajeWhatsApp
 		Instrucciones: agente.Instrucciones,
 		Modelo:        agente.Modelo,
 		ParaClientes:  true,
-	}, agente.SedeID, tenantSlug, chatID, texto, imagen)
+	}, agente.SedeID, tenantSlug, chatID, strings.Join(textos, "\n"), imagen, canal)
 	if err != nil {
 		return err
 	}
 
-	if err := CreateMensaje(db, msg.Texto, false, detalleCliente, agente.EmpresaID); err != nil {
+	if err := guardarCliente(); err != nil {
 		return err
 	}
 
-	if err := whatsapp.EnviarTexto(msg.IDTelefonoMeta, llave, msg.Telefono, respuesta); err != nil {
+	if err := whatsapp.EnviarTexto(primero.IDTelefonoMeta, llave, primero.Telefono, respuesta); err != nil {
 		return err
 	}
 

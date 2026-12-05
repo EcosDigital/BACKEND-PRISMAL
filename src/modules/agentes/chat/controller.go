@@ -117,9 +117,7 @@ func procesarAviso(db *gorm.DB, tenant string, aviso avisoMeta) {
 					continue
 				}
 				msg := MensajeWhatsApp{IDTelefonoMeta: idTelefono, IDMensajeMeta: m.ID, Telefono: remitente, Texto: texto, Ubicacion: ubicacion, IDImagen: m.Image.ID}
-				if err := ProcesarMensajeWhatsApp(db, tenant, msg); err != nil {
-					logging.Error.Printf("error atendiendo mensaje de WhatsApp: %v", err)
-				}
+				EncolarMensajeWhatsApp(db, tenant, msg)
 			}
 
 			for _, m := range cambio.Value.MessageEchoes {

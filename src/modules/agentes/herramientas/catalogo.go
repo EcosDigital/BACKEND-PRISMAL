@@ -19,9 +19,10 @@ type ProductoCatalogo struct {
 
 // FotoProducto es la foto de un producto del catálogo.
 type FotoProducto struct {
-	Codigo    string
-	Nombre    string
-	ImagenURL string `gorm:"column:imagen_url"`
+	Codigo        string
+	Nombre        string
+	ImagenURL     string   `gorm:"column:imagen_url"`
+	PrecioPublico *float64 `gorm:"column:precio_publico"`
 }
 
 // FotosDeProductos devuelve, de los códigos dados, los productos del catálogo
@@ -34,7 +35,7 @@ func FotosDeProductos(db *gorm.DB, sedeID int64, codigos []string) ([]FotoProduc
 
 	var results []FotoProducto
 	err := db.Raw(`
-		SELECT DISTINCT a.codigo, a.nombre, a.imagen_url
+		SELECT DISTINCT a.codigo, a.nombre, a.imagen_url, ca.precio_publico
 		FROM inventario.cfg_catalogos c
 		JOIN inventario.cfg_catalogo_articulos ca ON ca.id_catalogo = c.id
 		JOIN inventario.cfg_articulos a ON a.id = ca.id_articulo AND a.is_active
