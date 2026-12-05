@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"strings"
@@ -24,8 +26,9 @@ var clienteHTTP = &http.Client{Timeout: 20 * time.Second}
 var negrillaMarkdown = regexp.MustCompile(`\*\*(.+?)\*\*`)
 
 // EnviarTexto le manda un mensaje de texto a un cliente por WhatsApp, desde
-// el número del negocio. Los errores nunca incluyen la llave.
-func EnviarTexto(idTelefonoMeta, llave, telefonoCliente, texto string) error {
+// el número del negocio y devuelve el identificador del mensaje en Meta.
+// Los errores nunca incluyen la llave.
+func EnviarTexto(idTelefonoMeta, llave, telefonoCliente, texto string) (string, error) {
 
 	// la IA escribe la negrilla con ** y WhatsApp usa un solo *
 	texto = negrillaMarkdown.ReplaceAllString(texto, "*$1*")
@@ -38,29 +41,86 @@ func EnviarTexto(idTelefonoMeta, llave, telefonoCliente, texto string) error {
 	}
 	ponerDestinatario(datos, telefonoCliente)
 
-	cuerpo, err := json.Marshal(datos)
+	return enviarMensaje(idTelefonoMeta, llave, datos)
+}
+
+// enviarMensaje envía un mensaje ya armado y devuelve su identificador en Meta.
+func enviarMensaje(idTelefonoMeta, llave string, datos map[string]interface{}) (string, error) {
+
+	var resp struct {
+		Messages []struct {
+			ID string `json:"id"`
+		} `json:"messages"`
+	}
+	if err := llamarMeta(http.MethodPost, idTelefonoMeta+"/messages", llave, datos, &resp); err != nil {
+		return "", err
+	}
+	if len(resp.Messages) == 0 {
+		return "", nil
+	}
+	return resp.Messages[0].ID, nil
+}
+
+// SubirImagen le entrega a Meta una foto para enviarla después por su
+// identificador, así sale de inmediato. Devuelve ese identificador.
+func SubirImagen(idTelefonoMeta, llave string, datos []byte, mime string) (string, error) {
+
+	var cuerpo bytes.Buffer
+	w := multipart.NewWriter(&cuerpo)
+	_ = w.WriteField("messaging_product", "whatsapp")
+	_ = w.WriteField("type", mime)
+
+	cabecera := textproto.MIMEHeader{}
+	cabecera.Set("Content-Disposition", `form-data; name="file"; filename="foto.`+strings.TrimPrefix(mime, "image/")+`"`)
+	cabecera.Set("Content-Type", mime)
+	parte, err := w.CreatePart(cabecera)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if _, err := parte.Write(datos); err != nil {
+		return "", err
+	}
+	if err := w.Close(); err != nil {
+		return "", err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, baseURL+idTelefonoMeta+"/messages", bytes.NewReader(cuerpo))
+	req, err := http.NewRequest(http.MethodPost, baseURL+idTelefonoMeta+"/media", &cuerpo)
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+llave)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", w.FormDataContentType())
 
 	resp, err := clienteHTTP.Do(req)
 	if err != nil {
-		return err
+		return "", errors.New("no se pudo subir la foto a Meta")
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("Meta rechazó el mensaje (código %d)%s", resp.StatusCode, motivoMeta(resp))
+		return "", fmt.Errorf("Meta rechazó la foto (código %d)%s", resp.StatusCode, motivoMeta(resp))
 	}
 
-	return nil
+	var respuesta struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&respuesta); err != nil || respuesta.ID == "" {
+		return "", errors.New("Meta no devolvió el identificador de la foto")
+	}
+	return respuesta.ID, nil
+}
+
+// EnviarImagenSubida le manda al cliente una foto ya entregada a Meta, con un
+// pie de foto. Devuelve el identificador del mensaje en Meta.
+func EnviarImagenSubida(idTelefonoMeta, llave, telefonoCliente, idMedia, pie string) (string, error) {
+	datos := map[string]interface{}{
+		"messaging_product": "whatsapp",
+		"recipient_type":    "individual",
+		"type":              "image",
+		"image":             map[string]string{"id": idMedia, "caption": pie},
+	}
+	ponerDestinatario(datos, telefonoCliente)
+	return enviarMensaje(idTelefonoMeta, llave, datos)
 }
 
 // DescargarImagen baja la foto que envió el cliente (máximo 5 MB)
@@ -100,31 +160,6 @@ func ponerDestinatario(datos map[string]interface{}, telefonoCliente string) {
 	} else {
 		datos["to"] = telefonoCliente
 	}
-}
-
-// EnviarImagen le manda al cliente una foto, por su dirección pública, con un
-// pie de foto. Devuelve el identificador del mensaje en Meta.
-func EnviarImagen(idTelefonoMeta, llave, telefonoCliente, link, pie string) (string, error) {
-	datos := map[string]interface{}{
-		"messaging_product": "whatsapp",
-		"recipient_type":    "individual",
-		"type":              "image",
-		"image":             map[string]string{"link": link, "caption": pie},
-	}
-	ponerDestinatario(datos, telefonoCliente)
-
-	var resp struct {
-		Messages []struct {
-			ID string `json:"id"`
-		} `json:"messages"`
-	}
-	if err := llamarMeta(http.MethodPost, idTelefonoMeta+"/messages", llave, datos, &resp); err != nil {
-		return "", err
-	}
-	if len(resp.Messages) == 0 {
-		return "", nil
-	}
-	return resp.Messages[0].ID, nil
 }
 
 // MarcarEscribiendo marca el mensaje del cliente como leído y le muestra

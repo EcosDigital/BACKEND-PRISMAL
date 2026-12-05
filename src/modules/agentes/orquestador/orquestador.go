@@ -24,8 +24,8 @@ type Contexto struct {
 	ImagenCliente *gemini.Imagen // foto que envió el cliente en este mensaje, si la hay
 
 	// solo cuando el agente atiende por WhatsApp
-	UltimaImagen func() (*gemini.Imagen, error) // última foto del cliente en el chat
-	EnviarFoto   func(link, pie string) error   // envía una foto al cliente
+	UltimaImagen func() (*gemini.Imagen, error)                     // última foto del cliente en el chat
+	PrepararFoto func(datos []byte, mime, pie, codigo string) error // deja lista una foto para enviarla después de la respuesta
 }
 
 // HerramientaRegistrarPedido le permite a un agente que atiende clientes
@@ -202,9 +202,10 @@ func HerramientaSendProductPhotos(ctx Contexto) gemini.Herramienta {
 
 	return gemini.Herramienta{
 		Nombre: "sendProductPhotos",
-		Descripcion: "Envía al cliente por WhatsApp las fotos de los productos que le ofreces (máximo 5), en el orden dado, " +
-			"cada una con su número, nombre y precio como pie de foto. Úsala siempre que le ofrezcas productos que tienen foto. " +
-			"Después NO repitas la lista en tu respuesta: refiérete a los productos por su número y pregunta cuál le gusta.",
+		Descripcion: "Prepara las fotos de los productos que le ofreces al cliente (máximo 5), en el orden dado, cada una con " +
+			"su número, nombre y precio como pie de foto. Se envían por WhatsApp justo después de tu respuesta. Úsala siempre " +
+			"que ofrezcas productos que tienen foto. En tu respuesta presenta las opciones en una frase, sin repetir la lista, " +
+			"y pregunta cuál le gusta por su número.",
 		Parametros: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -217,7 +218,7 @@ func HerramientaSendProductPhotos(ctx Contexto) gemini.Herramienta {
 			"required": []string{"product_codes"},
 		},
 		Ejecutar: func(args map[string]interface{}) (interface{}, error) {
-			if ctx.EnviarFoto == nil {
+			if ctx.PrepararFoto == nil {
 				return map[string]interface{}{"motivo": "las fotos solo se pueden enviar por WhatsApp"}, nil
 			}
 
@@ -240,26 +241,30 @@ func HerramientaSendProductPhotos(ctx Contexto) gemini.Herramienta {
 			}
 
 			// en el orden en que el agente los ofrece, cada foto con su número
-			var enviadas []string
+			var listas []string
 			for _, c := range codigos {
 				f, ok := porCodigo[c]
 				if !ok {
 					continue
 				}
-				pie := fmt.Sprintf("%d. %s", len(enviadas)+1, f.Nombre)
+				datos, mime, err := descargarFoto(f.ImagenURL)
+				if err != nil {
+					continue
+				}
+				pie := fmt.Sprintf("%d. %s", len(listas)+1, f.Nombre)
 				if f.PrecioPublico != nil {
 					pie += " · $" + formatoPesos(*f.PrecioPublico)
 				}
-				if err := ctx.EnviarFoto(f.ImagenURL, pie); err != nil {
+				if err := ctx.PrepararFoto(datos, mime, pie, f.Codigo); err != nil {
 					continue
 				}
-				enviadas = append(enviadas, pie)
+				listas = append(listas, pie)
 			}
 
-			if len(enviadas) == 0 {
-				return map[string]interface{}{"motivo": "no se pudieron enviar las fotos"}, nil
+			if len(listas) == 0 {
+				return map[string]interface{}{"motivo": "no se pudieron preparar las fotos"}, nil
 			}
-			return map[string]interface{}{"fotos_enviadas": enviadas}, nil
+			return map[string]interface{}{"fotos_listas": listas, "nota": "se envían justo después de tu respuesta"}, nil
 		},
 	}
 }

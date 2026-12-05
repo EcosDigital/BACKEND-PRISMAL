@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ecosistema/core/src/modules/agentes/configuracion"
 	"github.com/ecosistema/core/src/modules/agentes/orquestador"
 	"github.com/ecosistema/core/src/shared/integraciones/gemini"
 	"github.com/ecosistema/core/src/shared/integraciones/whatsapp"
+	"github.com/ecosistema/core/src/shared/logging"
 	"gorm.io/gorm"
 )
 
@@ -48,11 +50,21 @@ type datosAgente struct {
 }
 
 // canalWhatsApp es lo que algunas herramientas necesitan cuando el agente
-// atiende por WhatsApp: la última foto del chat y enviar fotos al cliente.
+// atiende por WhatsApp: la última foto del chat y dejar fotos listas para el cliente.
 type canalWhatsApp struct {
 	UltimaImagen func() (*gemini.Imagen, error)
-	EnviarFoto   func(link, pie string) error
+	PrepararFoto func(datos []byte, mime, pie, codigo string) error
 }
+
+// fotoLista es una foto ya entregada a Meta, que sale justo después del texto.
+type fotoLista struct {
+	IDMedia string
+	Pie     string
+	Codigo  string
+}
+
+// intervaloEscribiendo renueva "escribiendo…": WhatsApp lo quita a los 25 segundos.
+const intervaloEscribiendo = 20 * time.Second
 
 // generarRespuesta arma la conversación y consulta a Gemini.
 func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug string, chatID map[string]interface{}, mensaje string, imagen *gemini.Imagen, canal *canalWhatsApp) (string, error) {
@@ -86,7 +98,7 @@ func generarRespuesta(db *gorm.DB, agente datosAgente, sedeID int64, tenantSlug 
 	ctx := orquestador.Contexto{DB: db, SedeID: sedeID, TenantSlug: tenantSlug, Modelo: agente.Modelo, ImagenCliente: imagen}
 	if canal != nil {
 		ctx.UltimaImagen = canal.UltimaImagen
-		ctx.EnviarFoto = canal.EnviarFoto
+		ctx.PrepararFoto = canal.PrepararFoto
 	}
 
 	// el agente puede consultar a los encargados de módulo, pero no a sí mismo
@@ -271,6 +283,7 @@ func ProcesarLoteWhatsApp(db *gorm.DB, tenantSlug string, lote []MensajeWhatsApp
 		textos = append(textos, texto)
 	}
 
+	var fotos []fotoLista
 	canal := &canalWhatsApp{
 		UltimaImagen: func() (*gemini.Imagen, error) {
 			idMedia, err := UltimaImagenChat(db, chatID)
@@ -283,16 +296,33 @@ func ProcesarLoteWhatsApp(db *gorm.DB, tenantSlug string, lote []MensajeWhatsApp
 			}
 			return &gemini.Imagen{Datos: datos, MimeType: mime}, nil
 		},
-		EnviarFoto: func(link, pie string) error {
-			id, err := whatsapp.EnviarImagen(primero.IDTelefonoMeta, llave, primero.Telefono, link, pie)
+		PrepararFoto: func(datos []byte, mime, pie, codigo string) error {
+			id, err := whatsapp.SubirImagen(primero.IDTelefonoMeta, llave, datos, mime)
 			if err != nil {
+				logging.Error.Printf("no se pudo preparar la foto %s: %v", codigo, err)
 				return err
 			}
-			// la siguiente foto sale cuando Meta confirma esta, para que lleguen en orden
-			esperarConfirmacion(id, esperaConfirmacionFoto)
+			fotos = append(fotos, fotoLista{IDMedia: id, Pie: pie, Codigo: codigo})
 			return nil
 		},
 	}
+
+	// "escribiendo…" se renueva hasta que salgan el texto y las fotos
+	ultimo := lote[len(lote)-1].IDMensajeMeta
+	listo := make(chan struct{})
+	defer close(listo)
+	go func() {
+		t := time.NewTicker(intervaloEscribiendo)
+		defer t.Stop()
+		for {
+			select {
+			case <-listo:
+				return
+			case <-t.C:
+				_ = whatsapp.MarcarEscribiendo(primero.IDTelefonoMeta, llave, ultimo)
+			}
+		}
+	}()
 
 	respuesta, err := generarRespuesta(db, datosAgente{
 		ID:            agente.ID,
@@ -309,11 +339,31 @@ func ProcesarLoteWhatsApp(db *gorm.DB, tenantSlug string, lote []MensajeWhatsApp
 		return err
 	}
 
-	if err := whatsapp.EnviarTexto(primero.IDTelefonoMeta, llave, primero.Telefono, respuesta); err != nil {
+	// primero el texto y enseguida las fotos, cada una cuando Meta confirma la anterior
+	idTexto, err := whatsapp.EnviarTexto(primero.IDTelefonoMeta, llave, primero.Telefono, respuesta)
+	if err != nil {
 		return err
 	}
+	esperarConfirmacion(idTexto, esperaConfirmacionFoto)
 
-	return CreateMensaje(db, respuesta, true, detalleMensajeWhatsApp(chatID, "agente", ""), agente.EmpresaID)
+	var enviadas []string
+	for _, f := range fotos {
+		id, err := whatsapp.EnviarImagenSubida(primero.IDTelefonoMeta, llave, primero.Telefono, f.IDMedia, f.Pie)
+		if err != nil {
+			logging.Error.Printf("no se pudo enviar la foto %s: %v", f.Codigo, err)
+			continue
+		}
+		enviadas = append(enviadas, fmt.Sprintf("%s (%s)", f.Pie, f.Codigo))
+		esperarConfirmacion(id, esperaConfirmacionFoto)
+	}
+
+	// el agente recuerda qué fotos mostró, para entender "la 2" en el siguiente mensaje
+	guardado := respuesta
+	if len(enviadas) > 0 {
+		guardado += "\n[Fotos enviadas: " + strings.Join(enviadas, "; ") + "]"
+	}
+
+	return CreateMensaje(db, guardado, true, detalleMensajeWhatsApp(chatID, "agente", ""), agente.EmpresaID)
 
 }
 
